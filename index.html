@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<title>SwissCam 3D Realistic Simulator</title>
+<style>
+body { margin:0; font-family: Arial, sans-serif; background:#f0f2f5; overflow:hidden; }
+#menu { position:absolute; top:10px; left:10px; z-index:10; background:rgba(255,255,255,0.95); padding:15px; border-radius:10px; width:300px; box-shadow:0 4px 15px rgba(0,0,0,0.2); }
+#menu h2 { text-align:center; margin:0 0 10px 0; }
+#menu button,input,label { margin:5px 0; width:100%; padding:8px; border-radius:5px; border:1px solid #ccc; cursor:pointer; }
+#menu button:hover { background:#4caf50; color:white; border-color:#4caf50; }
+#menu p { font-size:12px; color:#555; margin-top:10px; }
+#container { position:relative; width:100%; height:100%; display:flex; justify-content:center; align-items:center; background:#ddd; overflow:hidden; }
+#bgImage { max-width:90%; max-height:90%; display:block; position:relative; }
+
+.camera { width:25px; height:25px; border-radius:50%; position:absolute; display:flex; align-items:center; justify-content:center; color:white; font-weight:bold; box-shadow:0 2px 6px rgba(0,0,0,0.4); cursor:pointer; z-index:2; border:2px solid transparent; }
+.camera.selected { border:2px solid yellow; }
+.fixed { background:#e74c3c; }
+.rotating { background:#3498db; }
+
+.field-of-view {
+  position:absolute;
+  width:100px; height:100px;
+  pointer-events:none;
+  z-index:1;
+  background: conic-gradient(from 0deg at 50% 50%, rgba(0,255,0,0.3) 0deg, rgba(0,255,0,0) 120deg);
+  transform-origin:50% 50%;
+}
+
+.rotate-handle { position:absolute; width:10px; height:10px; background:#2c3e50; border-radius:50%; cursor:grab; z-index:3; }
+.slider-container { display:flex; justify-content:space-between; align-items:center; margin:5px 0; }
+.slider-container label { flex:1; font-size:12px; }
+.slider-container input { flex:2; }
+</style>
+</head>
+<body>
+
+<div id="menu">
+  <h2>SwissCam 3D</h2>
+  <input type="file" id="imageLoader" accept="image/*">
+  <button id="addFixed">Aggiungi Telecamera Fissa</button>
+  <button id="addRotating">Aggiungi Telecamera Rotante</button>
+  <button id="deleteCam">Elimina Telecamera Selezionata</button>
+  <button id="saveBtn">Salva Screenshot</button>
+  <button id="exportJSON">Esporta JSON</button>
+  <div class="slider-container"><label>Angolo:</label><input type="range" id="angleSlider" min="10" max="180" value="60"></div>
+  <div class="slider-container"><label>Raggio:</label><input type="range" id="radiusSlider" min="50" max="300" value="100"></div>
+  <p>Seleziona telecamera cliccandoci sopra</p>
+</div>
+
+<div id="container">
+  <img id="bgImage" src="">
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script>
+let camCounter=1, selectedCam=null;
+const container=document.getElementById('container');
+const bgImage=document.getElementById('bgImage');
+const angleSlider=document.getElementById('angleSlider');
+const radiusSlider=document.getElementById('radiusSlider');
+
+// Carica immagine
+document.getElementById('imageLoader').addEventListener('change', e=>{
+  const reader=new FileReader();
+  reader.onload=ev=> bgImage.src=ev.target.result;
+  reader.readAsDataURL(e.target.files[0]);
+});
+
+// Crea telecamera
+function createCamera(type){
+  const cam=document.createElement('div');
+  cam.classList.add('camera',type);
+  cam.innerText=camCounter++;
+  container.appendChild(cam);
+
+  // posizione iniziale centro
+  cam.style.left=(container.offsetWidth/2-12)+'px';
+  cam.style.top=(container.offsetHeight/2-12)+'px';
+
+  // campo visivo
+  const fov=document.createElement('div');
+  fov.classList.add('field-of-view');
+  container.appendChild(fov);
+  cam.fov=fov;
+  updateFOV(cam);
+
+  // handle rotazione
+  if(type==='rotating'){
+    const handle=document.createElement('div');
+    handle.classList.add('rotate-handle');
+    handle.parentCam=cam; // collegamento diretto
+    container.appendChild(handle);
+    cam.handle=handle;
+    updateHandle(cam);
+    handle.addEventListener('mousedown', rotateStart);
+  }
+
+  cam.addEventListener('mousedown', dragStart);
+  cam.addEventListener('click', ()=>{
+    if(selectedCam) selectedCam.classList.remove('selected');
+    selectedCam=cam;
+    cam.classList.add('selected');
+  });
+
+  return cam;
+}
+
+function updateFOV(cam){
+  const left=parseFloat(cam.style.left), top=parseFloat(cam.style.top);
+  const radius=radiusSlider.value;
+  const angle=angleSlider.value;
+  cam.fov.style.width=radius+'px';
+  cam.fov.style.height=radius+'px';
+  cam.fov.style.left=(left)+'px';
+  cam.fov.style.top=(top)+'px';
+  cam.fov.style.background=`conic-gradient(from 0deg at 50% 50%, rgba(0,255,0,0.3) 0deg, rgba(0,255,0,0) ${angle}deg)`;
+}
+
+function updateHandle(cam){
+  const left=parseFloat(cam.style.left), top=parseFloat(cam.style.top);
+  cam.handle.style.left=(left+7)+'px';
+  cam.handle.style.top=(top-20)+'px';
+}
+
+// Pulsanti
+document.getElementById('addFixed').addEventListener('click', ()=>createCamera('fixed'));
+document.getElementById('addRotating').addEventListener('click', ()=>createCamera('rotating'));
+document.getElementById('deleteCam').addEventListener('click', ()=>{
+  if(selectedCam){
+    if(selectedCam.handle) selectedCam.handle.remove();
+    selectedCam.fov.remove();
+    selectedCam.remove();
+    selectedCam=null;
+  }
+});
+
+// Drag & Drop
+let dragCam=null,startX=0,startY=0,startLeft=0,startTop=0;
+function dragStart(e){
+  if(e.target.classList.contains('rotate-handle')) return;
+  dragCam=e.currentTarget;
+  startX=e.clientX; startY=e.clientY;
+  startLeft=parseFloat(dragCam.style.left);
+  startTop=parseFloat(dragCam.style.top);
+  document.addEventListener('mousemove',dragMove);
+  document.addEventListener('mouseup',dragEnd);
+  e.preventDefault();
+}
+
+function dragMove(e){
+  if(!dragCam) return;
+  const dx=e.clientX-startX, dy=e.clientY-startY;
+  let newLeft=startLeft+dx, newTop=startTop+dy;
+  const imgRect=bgImage.getBoundingClientRect(), containerRect=container.getBoundingClientRect();
+  const minX=imgRect.left-containerRect.left, minY=imgRect.top-containerRect.top;
+  const maxX=imgRect.width-dragCam.offsetWidth+minX, maxY=imgRect.height-dragCam.offsetHeight+minY;
+  newLeft=Math.max(minX,Math.min(maxX,newLeft));
+  newTop=Math.max(minY,Math.min(maxY,newTop));
+  dragCam.style.left=newLeft+'px';
+  dragCam.style.top=newTop+'px';
+  updateFOV(dragCam);
+  if(dragCam.handle) updateHandle(dragCam);
+}
+
+function dragEnd(){ document.removeEventListener('mousemove',dragMove); document.removeEventListener('mouseup',dragEnd); dragCam=null; }
+
+// Rotazione corretta
+let rotatingCam=null;
+function rotateStart(e){
+  rotatingCam=e.target.parentCam; // prendi telecamera corretta
+  document.addEventListener('mousemove',rotateMove);
+  document.addEventListener('mouseup',rotateEnd);
+  e.preventDefault();
+}
+
+function rotateMove(e){
+  if(!rotatingCam) return;
+  const rect=bgImage.getBoundingClientRect();
+  const camX=parseFloat(rotatingCam.style.left)+rotatingCam.offsetWidth/2;
+  const camY=parseFloat(rotatingCam.style.top)+rotatingCam.offsetHeight/2;
+  const angle=Math.atan2(e.clientY-rect.top-camY,e.clientX-rect.left-camX)*180/Math.PI+90;
+  rotatingCam.fov.style.transform=`rotate(${angle}deg)`;
+}
+
+function rotateEnd(){
+  document.removeEventListener('mousemove',rotateMove);
+  document.removeEventListener('mouseup',rotateEnd);
+  rotatingCam=null;
+}
+
+// Slider
+angleSlider.addEventListener('input', ()=>{ if(selectedCam) updateFOV(selectedCam); });
+radiusSlider.addEventListener('input', ()=>{ if(selectedCam) updateFOV(selectedCam); });
+
+// Screenshot
+document.getElementById('saveBtn').addEventListener('click', ()=>{
+  html2canvas(container).then(canvas=>{
+    let link=document.createElement('a');
+    link.download='simulazione.png';
+    link.href=canvas.toDataURL();
+    link.click();
+  });
+});
+
+// Export JSON
+document.getElementById('exportJSON').addEventListener('click', ()=>{
+  const cams=[];
+  document.querySelectorAll('.camera').forEach(cam=>{
+    cams.push({
+      type: cam.classList.contains('fixed')?'fixed':'rotating',
+      left: cam.style.left, top: cam.style.top,
+      angle: cam.fov.style.transform, radius: cam.fov.style.width
+    });
+  });
+  const dataStr="data:text/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(cams,null,2));
+  const dlAnchor=document.createElement('a');
+  dlAnchor.setAttribute("href",dataStr);
+  dlAnchor.setAttribute("download","cameras.json");
+  dlAnchor.click();
+});
+</script>
+</body>
+</html>
